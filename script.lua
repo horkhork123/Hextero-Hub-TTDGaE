@@ -20,6 +20,55 @@ local OccupiedCells = {}
 local AutoPickupEnabled = false
 local MyPlotCFrame = nil
 
+-- Функция поиска плота (строго по табличкам и владельцу)
+local function FindPlot()
+    local plots = workspace:FindFirstChild("Plots")
+    if not plots then return nil end
+    local myName = LocalPlayer.Name:lower()
+    local myDisplay = LocalPlayer.DisplayName:lower()
+
+    for _, plot in ipairs(plots:GetChildren()) do
+        for _, desc in ipairs(plot:GetDescendants()) do
+            if desc:IsA("TextLabel") and desc.Text ~= "" then
+                local t = desc.Text:lower()
+                if string.find(t, "my plot", 1, true) or string.find(t, myName, 1, true) or string.find(t, myDisplay, 1, true) then
+                    return plot:GetPivot()
+                end
+            end
+            if desc:IsA("ObjectValue") and desc.Value == LocalPlayer then
+                return plot:GetPivot()
+            end
+        end
+    end
+    return nil
+end
+
+-- Функция сохранения (запоминает в память и в файл)
+local function SaveMyPlot()
+    local pos = FindPlot()
+    if pos then
+        MyPlotCFrame = pos
+        local file = io.open("hextero_plot.txt", "w")
+        if file then
+            file:write(tostring(pos.Position.X) .. "," .. tostring(pos.Position.Y) .. "," .. tostring(pos.Position.Z))
+            file:close()
+        end
+        return true
+    end
+    return false
+end
+
+-- Загружаем координаты из файла при старте (если есть)
+local file = io.open("hextero_plot.txt", "r")
+if file then
+    local content = file:read("*a")
+    file:close()
+    local x, y, z = string.match(content, "([^,]+),([^,]+),([^,]+)")
+    if x and y and z then
+        MyPlotCFrame = CFrame.new(tonumber(x), tonumber(y), tonumber(z))
+    end
+end
+
 local function GetChar()
     local c = LocalPlayer.Character
     if not c or not c.Parent then return nil, nil, nil end
@@ -47,12 +96,10 @@ local function TriggerPrompt(prompt, targetPos)
     if not root or not prompt or not prompt.Parent then return end
     root.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 2), targetPos)
     task.wait(0.15)
-    
     if typeof(fireproximityprompt) == "function" then
         pcall(fireproximityprompt, prompt)
         return
     end
-    
     pcall(function()
         prompt:InputHoldBegin()
         task.wait((prompt.HoldDuration or 0) + 0.08)
@@ -60,79 +107,37 @@ local function TriggerPrompt(prompt, targetPos)
     end)
 end
 
-local function SaveMyPlot()
-    local plots = workspace:FindFirstChild("Plots")
-    local _, root = GetChar()
-    
-    if plots then
-        local myName = LocalPlayer.Name:lower()
-        local myDisplay = LocalPlayer.DisplayName:lower()
-        
-        for _, plot in ipairs(plots:GetChildren()) do
-            local owner = plot:GetAttribute("Owner") or plot:GetAttribute("PlrName") or plot:GetAttribute("Player")
-            if owner and (tostring(owner):lower() == myName or tostring(owner) == tostring(LocalPlayer.UserId)) then
-                MyPlotCFrame = plot:GetPivot()
-                return true
-            end
-            for _, desc in ipairs(plot:GetDescendants()) do
-                if desc:IsA("ObjectValue") and desc.Value == LocalPlayer then MyPlotCFrame = plot:GetPivot(); return true end
-                if desc:IsA("TextLabel") and desc.Text ~= "" then
-                    local t = desc.Text:lower()
-                    if string.find(t, myName, 1, true) or string.find(t, myDisplay, 1, true) then
-                        MyPlotCFrame = plot:GetPivot(); return true
-                    end
-                end
-            end
-        end
-    end
-
-    if root then
-        MyPlotCFrame = CFrame.new(root.Position)
-        return true
-    end
-    return false
-end
-
--- === ИСПРАВЛЕННОЕ АВТО-ВЫЛУПЛЕНИЕ ===
 local function HatchEggStep()
     if not AutoHatchEnabled then return end
     if not MyPlotCFrame then
-        if not SaveMyPlot() then return end
+        MyPlotCFrame = FindPlot() -- Ищем только если изначально пусто
     end
-    
+    if not MyPlotCFrame then return end
+
     local placedItems = workspace:FindFirstChild("PlacedItems") or workspace
     for _, obj in ipairs(placedItems:GetDescendants()) do
         if not AutoHatchEnabled then return end
         if obj:IsA("ProximityPrompt") and obj.Enabled then
             local act = (obj.ActionText or ""):lower()
             local obt = (obj.ObjectText or ""):lower()
-            
             local isDonate = string.find(act, "robux", 1, true) or string.find(act, "instantly", 1, true)
             if not isDonate then
-                local isHatch = string.find(act, "hatch", 1, true)
-                    or string.find(act, "open", 1, true)
-                    or string.find(act, "grow", 1, true)
-                    or string.find(obt, "hatch", 1, true)
-                
+                local isHatch = string.find(act, "hatch", 1, true) or string.find(act, "open", 1, true) or string.find(act, "grow", 1, true)
                 if isHatch then
                     local model = obj:FindFirstAncestorWhichIsA("Model")
                     local modelName = ((model and model.Name) or ""):gsub("%s+", ""):lower()
                     local allowed = HatchAllEggs
-                    
                     if not allowed then
                         for _, sel in ipairs(SelectedHatchEggs) do
                             local s = sel:lower()
-                            if string.find(obt:gsub("%s+", ""), s, 1, true)
-                            or string.find(modelName, s, 1, true) then
+                            if string.find(obt:gsub("%s+", ""), s, 1, true) or string.find(modelName, s, 1, true) then
                                 allowed = true; break
                             end
                         end
                     end
-                    
                     if allowed then
                         local p = GetPromptWorldPosition(obj)
-                        -- Проверяем, что яйцо находится в радиусе 80 стадов от центра твоего плота
-                        if p and (p - MyPlotCFrame.Position).Magnitude < 80 then
+                        if p and (p - MyPlotCFrame.Position).Magnitude < 70 then
                             TriggerPrompt(obj, p)
                             task.wait(0.35)
                             return
@@ -146,15 +151,14 @@ end
 
 local function PickupToiletStep()
     if not AutoPickupEnabled then return end
-    local _, root = GetChar()
-    if not root then return end
     if not MyPlotCFrame then
-        if not SaveMyPlot() then return end
+        MyPlotCFrame = FindPlot() -- Ищем только если изначально пусто
     end
-    
+    if not MyPlotCFrame then return end
+
     local placedItems = workspace:FindFirstChild("PlacedItems")
     if not placedItems then return end
-    
+
     for _, obj in ipairs(placedItems:GetDescendants()) do
         if not AutoPickupEnabled then return end
         if obj:IsA("ProximityPrompt") and obj.Enabled then
@@ -175,7 +179,6 @@ local function PickupToiletStep()
     end
 end
 
--- Остальные функции (покупка и постановка)
 local function BuyEggStep()
     if not AutoBuyEnabled then return end
     local searchRoot = workspace:FindFirstChild("ConveyorEggs") or workspace
@@ -333,13 +336,17 @@ local PlaceTab = Window:CreateTab("Place", 4483362458)
 local HatchTab = Window:CreateTab("Hatch", 4483362458)
 local SellTab = Window:CreateTab("Pickup", 4483362458)
 
+-- Лейбл статуса
+local plotStatus = MainTab:CreateLabel("Plot: " .. (MyPlotCFrame and "Loaded from file" or "Not saved yet"))
+
 MainTab:CreateButton({
     Name = "Save My Plot (Stand on it)",
     Callback = function()
         if SaveMyPlot() then
-            Rayfield:Notify({ Title = "Success", Content = "Plot coordinates saved.", Duration = 5 })
+            plotStatus:Set("Plot: Saved to file successfully")
+            Rayfield:Notify({ Title = "Success", Content = "Plot coordinates saved. Will remember until script restart.", Duration = 5 })
         else
-            Rayfield:Notify({ Title = "Error", Content = "Could not find plot. Stand on it and try again.", Duration = 5 })
+            Rayfield:Notify({ Title = "Error", Content = "Could not find your plot. Make sure you are standing on it.", Duration = 5 })
         end
     end
 })
@@ -350,6 +357,8 @@ MainTab:CreateButton({
         if MyPlotCFrame then 
             local _, root = GetChar()
             if root then root.CFrame = MyPlotCFrame + Vector3.new(0, 3, 0) end
+        else
+            Rayfield:Notify({ Title = "Error", Content = "No saved plot coordinates found.", Duration = 3 })
         end
     end
 })
@@ -371,7 +380,7 @@ SellTab:CreateToggle({
     Callback = function(v) 
         AutoPickupEnabled = v 
         if v and not MyPlotCFrame then
-            SaveMyPlot()
+            MyPlotCFrame = FindPlot()
         end
     end
 })
